@@ -57,14 +57,16 @@ export function drawVitals(g: Graphics, ctx: Ctx, o: VitalsOptions): void {
     return;
   }
   const { x, y, w, h } = box;
-  const narrow = w < 380 * s;
-  const wide = w >= o.perCoreMinWidth * s;
+  const tall = h > w * 1.5;
+  const narrow = tall || w < 380 * s;
+  const wide = !narrow && w >= o.perCoreMinWidth * s;
 
   // 1. Figures, in a row (two per row when narrow).
   const stats = statsOf(v, o);
   const perRow = narrow ? 2 : Math.max(1, Math.min(4, stats.length));
-  const statSize = Math.round((wide ? 40 : narrow ? 26 : 32) * s);
   const colW = w / perRow;
+  // Bigger in a long bar and where the box is tall for its width, as long as "100%" fits its column.
+  const statSize = Math.round(Math.max((wide ? 40 : narrow ? 26 : 32) * s, Math.min(h * (w > h * 3 ? 0.2 : 0.13), colW / 2.7)));
   const labelOpts = { size: Math.max(9, Math.round(13 * s)), family: f.sansBold, tracking: 2.4 * s, smallCaps: true, color: c.inkFaint };
   let statsBottom = y;
   stats.forEach((st, i) => {
@@ -78,19 +80,22 @@ export function drawVitals(g: Graphics, ctx: Ctx, o: VitalsOptions): void {
     statsBottom = Math.max(statsBottom, baseline + 24 * s);
   });
 
-  // 2. Per-core bars, only with width to spare and a delta to show (the
-  //    first reading has none), then the disk bar if it still fits.
+  // 2. Per-core bars, only with width enough and a delta to show (the
+  //    first reading has none), then the disk bar if it still fits. In a
+  //    column the lanes lie down, one under the other, and need less width.
   const bottom = y + h;
   let top = statsBottom + 16 * s;
   const ratio = diskRatio(v);
   const diskWanted = o.showDisk && ratio !== null;
   const diskNeed = (withNote: boolean) => ((withNote ? BAR_SLOT_WITH_NOTE : BAR_SLOT) - 20) * s + 14 * s;
-  const cores = o.showCores && wide ? (v.cores ?? []) : [];
+  const flat = h > w * 2;
+  const cores = o.showCores && w >= o.perCoreMinWidth * Math.min(s, flat ? 0.6 : 1) ? (v.cores ?? []) : [];
   if (cores.length) {
     // A bounded band: an idle machine is sixteen almost empty lanes, and
     // stretching them to the full height trades black for grey for nothing.
+    const maxH = flat ? cores.length * 44 * s : Math.max(130 * s, w * 0.8);
     const reserve = diskWanted && bottom - top - 30 * s >= diskNeed(false) + 20 * s ? diskNeed(bottom - top - 30 * s >= diskNeed(true) + 20 * s) + 20 * s : 0;
-    const coresH = Math.min(130 * s, bottom - top - reserve);
+    const coresH = Math.min(maxH, bottom - top - reserve);
     if (coresH >= 30 * s) {
       // On the right: under the first figure there is already its own label.
       kit.drawTracked(g, ctx.plural(cores.length, COUNT.cores), x + w, top - 6 * s, { size: Math.max(9, Math.round(14 * s)), family: f.sansBold, tracking: 2.4 * s, smallCaps: true, color: c.inkFaint, align: 'right' });
@@ -98,11 +103,15 @@ export function drawVitals(g: Graphics, ctx: Ctx, o: VitalsOptions): void {
       const barsH = coresH - 6 * s;
       // Absolute scale against 100 %: normalising to the busiest core would
       // make an idle machine look saturated.
-      for (const bar of kit.sparkBars(cores, w, barsH, { gap: Math.max(1, Math.round(3 * s)), max: 1 })) {
+      const across = flat ? barsH : w;
+      const along = flat ? w : barsH;
+      for (const bar of kit.sparkBars(cores, across, along, { gap: Math.max(1, Math.round(3 * s)), max: 1 })) {
         g.fillStyle = c.bg;
-        g.fillRect(x + bar.x, barsTop, bar.w, barsH);
+        if (flat) g.fillRect(x, barsTop + bar.x, along, bar.w);
+        else g.fillRect(x + bar.x, barsTop, bar.w, along);
         g.fillStyle = levelColor(vitalLevel(cores[bar.index] ?? 0, pairOf(o, 'cpu')), c);
-        g.fillRect(x + bar.x, barsTop + bar.y, bar.w, bar.h);
+        if (flat) g.fillRect(x, barsTop + bar.x, bar.h, bar.w);
+        else g.fillRect(x + bar.x, barsTop + bar.y, bar.w, bar.h);
       }
       top = barsTop + barsH + 20 * s;
     }
@@ -113,18 +122,18 @@ export function drawVitals(g: Graphics, ctx: Ctx, o: VitalsOptions): void {
     const bandTop = top + 14 * s;
     if (bandTop - 14 * s + diskNeed(false) <= bottom) {
       const note = bandTop - 14 * s + diskNeed(true) <= bottom ? fill(t(TEXT.diskNote), { used: gigabytes(v.disk.used), total: gigabytes(v.disk.total), free: gigabytes(Math.max(0, v.disk.total - v.disk.used)) }) : null;
-      drawBar(g, ctx, x, bandTop, w, fill(t(TEXT.diskBar), { path: v.disk.path }), percent(ratio!), ratio!, note, levelColor(vitalLevel(ratio!, pairOf(o, 'disk')), c), s);
+      const barH = Math.round(16 * s + clamp(bottom - top - diskNeed(true) - 30 * s, 0, 32 * s));
+      drawBar(g, ctx, x, bandTop, w, barH, fill(t(TEXT.diskBar), { path: v.disk.path }), percent(ratio!), ratio!, note, levelColor(vitalLevel(ratio!, pairOf(o, 'disk')), c), s);
     }
   }
 }
 
-function drawBar(g: Graphics, ctx: Ctx, x: number, y: number, w: number, label: string, right: string, ratio: number, note: string | null, color: string, s: number): void {
+function drawBar(g: Graphics, ctx: Ctx, x: number, y: number, w: number, barH: number, label: string, right: string, ratio: number, note: string | null, color: string, s: number): void {
   const { kit, theme } = ctx;
   const c = theme.colors;
   const rw = kit.drawTracked(g, right, x + w, y, { size: Math.round(20 * s), family: theme.fonts.monoBold, color, align: 'right' });
   kit.drawClipped(g, label, x, y, Math.max(0, w - rw - 10 * s), { size: Math.round(18 * s), family: theme.fonts.sansBold, tracking: 3 * s, smallCaps: true, color: c.inkDim });
   const barY = Math.round(y + 12 * s);
-  const barH = Math.round(16 * s);
   g.fillStyle = c.bg;
   g.fillRect(x, barY, w, barH);
   g.fillStyle = color;
