@@ -66,3 +66,24 @@ test('core count with its plural form', async () => {
   assert.equal(plural(1, COUNT.cores, 'de'), '1 Kern');
   assert.equal(plural(16, COUNT.cores, 'de-AT'), '16 Kerne');
 });
+
+test('a square and a column show the cores and use the height', async () => {
+  const kit = await import('@loksly/lcd-canvas-kit');
+  const { THEMES, createBaseContext, defaultsOf } = await import('@kiosko/sdk');
+  const { createCanvas } = await import('@napi-rs/canvas');
+  const w = plugin.widgets![0]!;
+  for (const [W, H, share] of [[440, 405, 0.85], [420, 1850, 0.6], [590, 1020, 0.75], [1880, 390, 0.85]] as const) {
+    const canvas = createCanvas(W, H);
+    const g = canvas.getContext('2d');
+    const theme = THEMES[0]!;
+    const painted: string[] = [];
+    const spy = { ...kit, drawTracked: (...a: Parameters<typeof kit.drawTracked>) => (painted.push(a[1]), kit.drawTracked(...a)) };
+    w.render(g, { ...createBaseContext({ now: 0, locale: 'en' }), kit: spy, theme, box: { x: 0, y: 0, w: W, h: H }, options: defaultsOf(w.options!), sources: { 'system/vitals': DEMO_VITALS } } as never);
+    assert.ok(painted.includes('16 cores'), `${W}x${H} shows the cores`);
+    const px = g.getImageData(0, 0, W, H).data;
+    let last = px.length - 1;
+    while (last > 0 && !px[last]) last -= 4;
+    const bottom = last / 4 / W;
+    assert.ok(bottom > H * share && bottom < H - 1, `${W}x${H}: down to ${bottom}`);
+  }
+});
